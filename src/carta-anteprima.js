@@ -326,7 +326,13 @@ export const ConAnteprima = (Base) => class extends Base {
       const suo = (e && e.detail && e.detail.config) || {};
       const mia = this._config || {};
       if (!this.isConnected || !this._dentroAnteprima()) return;
-      if (this._dentroUnAltraAnteprima()) return;
+      // QUI NON guardo se sto dentro all'anteprima di un'altra casella.
+      // Quel controllo serve a non mettersi a costruire pop-up dentro
+      // pop-up DA SOLI; questo invece me l'ha chiesto lui, una volta, con
+      // un tasto. Senza l'eccezione una scheda del pop-up - che vive
+      // sempre dentro all'anteprima della casella grande - non si apriva
+      // mai: "Guarda come si apre" restava muto e l'unico modo di vedere
+      // il pop-up era salvare. (11/11/2026)
       if (String(suo.entity || "") !== String(mia.entity || "")
         || String(suo.name || "") !== String(mia.name || "")) return;
       try {
