@@ -325,16 +325,28 @@ export const ConAnteprima = (Base) => class extends Base {
     const preso = (e) => {
       const suo = (e && e.detail && e.detail.config) || {};
       const mia = this._config || {};
+      const bersaglio = e && e.detail && e.detail.elemento;
       if (!this.isConnected || !this._dentroAnteprima()) return;
-      // QUI NON guardo se sto dentro all'anteprima di un'altra casella.
-      // Quel controllo serve a non mettersi a costruire pop-up dentro
-      // pop-up DA SOLI; questo invece me l'ha chiesto lui, una volta, con
-      // un tasto. Senza l'eccezione una scheda del pop-up - che vive
-      // sempre dentro all'anteprima della casella grande - non si apriva
-      // mai: "Guarda come si apre" restava muto e l'unico modo di vedere
-      // il pop-up era salvare. (11/11/2026)
-      if (String(suo.entity || "") !== String(mia.entity || "")
-        || String(suo.name || "") !== String(mia.name || "")) return;
+      // CHI DEVE APRIRE. Se le impostazioni dicono su quale casella hanno
+      // premuto, comanda quella e basta.
+      //
+      // Prima andavo a entita'+nome, e per far rispondere anche le schede
+      // del pop-up avevo tolto il controllo "sto dentro a un'altra
+      // anteprima" (11/11). Male: due caselle con la stessa entita' e lo
+      // stesso nome - o tutt'e due vuoti, che e' il caso normale di una
+      // scheda di servizio - rispondevano INSIEME. Si aprivano due pop-up,
+      // e la riga qui sotto rovesciava la configurazione della casella
+      // grande addosso alla scheda annidata, che cambiava faccia.
+      //
+      // Col bersaglio il problema non si pone. Senza bersaglio (ordine
+      // vecchio) resto prudente: rispondo solo se NON sono annidata.
+      if (bersaglio) {
+        if (bersaglio !== this) return;
+      } else {
+        if (this._dentroUnAltraAnteprima()) return;
+        if (String(suo.entity || "") !== String(mia.entity || "")
+          || String(suo.name || "") !== String(mia.name || "")) return;
+      }
       try {
         this._config = { ...this._config, ...suo };
         this._apriFinestra();

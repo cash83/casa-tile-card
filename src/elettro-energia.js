@@ -26,6 +26,9 @@ import { ConGrafico } from './elettro-grafico.js';
 // Le righe che puo' avere il riquadro Oggi, con il nome che si vede nell'editor.
 const ICON_ANDAMENTO =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>';
+// lo scontrino: una ricevuta col bordo strappato in fondo
+const ICON_SCONTRINO =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v18l2-1.4 2 1.4 2-1.4 2 1.4 2-1.4 2 1.4V3l-2 1.4L13 3l-2 1.4L9 3 7 4.4z"/><line x1="8.5" y1="8.5" x2="15.5" y2="8.5"/><line x1="8.5" y1="12" x2="15.5" y2="12"/><line x1="8.5" y1="15.5" x2="13" y2="15.5"/></svg>';
 
 export const RIGHE_OGGI = [
   { id: "consumo", nome: "Consumo (kWh presi dalla rete)", etichetta: "Consumo", colore: "#3fb4ea" },
@@ -131,6 +134,9 @@ export class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
             <button type="button" class="dm-ap-tool dm-ap-andamento" title="Andamento">${ICON_ANDAMENTO}</button>
             <button type="button" class="dm-ap-tool dm-ap-stats" title="Statistiche">${ICON_CHART}</button>
             <button type="button" class="dm-ap-tool dm-ap-consumi" title="Consumi">${ICON_BOLT}</button>
+            ${this._config.scontrino_entita
+              ? `<button type="button" class="dm-ap-tool dm-ap-scontrino" title="Scontrino">${ICON_SCONTRINO}</button>`
+              : ""}
           </span>
         </div>
         ${this._tastiHtml()}
@@ -194,6 +200,15 @@ export class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
       this._ultimoTasto = e.currentTarget;
       this._openConsumi();
     });
+    // il tasto c'e' solo se gli hanno detto quale sensore guardare
+    const tastoScontrino = this._root.querySelector(".dm-ap-scontrino");
+    if (tastoScontrino) {
+      tastoScontrino.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._ultimoTasto = e.currentTarget;
+        this._openScontrino();
+      });
+    }
     this._root.querySelector(".dm-ap-hero").addEventListener("click", (e) => {
       e.stopPropagation();
       this._openConsumi();
@@ -309,7 +324,10 @@ export class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
 
   // --- Il conto voce per voce (aggiunta cash83) ------------------------
   _euro(v) {
-    const n = Number(v);
+    // `Number(null)` e `Number("")` fanno ZERO, e qui zero e non lo so non
+    // sono la stessa cosa: un attributo che manca mostrava "0,00 €" come
+    // se avessi speso niente. `numeroVero` li tratta per quello che sono.
+    const n = numeroVero(v);
     return Number.isFinite(n) ? `${numero(n, 2)} €` : "—";
   }
 
@@ -685,6 +703,70 @@ export class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
       best = { label: cfg.unmeasured_label || "Non misurato", live: non };
     }
     return best ? `${best.label}: ${Math.round(best.live)} W` : "Nessuno";
+  }
+
+  // LO SCONTRINO. Rifa' le righe della bolletta leggendole da UN sensore:
+  // lo stato e' il totale, e ogni attributo che si chiama `voce_qualcosa`
+  // diventa una riga. Cosi' la scheda non sa niente di accise e canoni -
+  // le voci le decide chi scrive il sensore, e domani possono cambiare
+  // senza toccare qui.
+  _openScontrino() {
+    const id = this._config.scontrino_entita;
+    if (!this._hass) {
+      this._openDialog("Scontrino", `<div class="dm-ap-reset-note">
+        I dati non sono ancora arrivati.</div>`);
+      return;
+    }
+    const st = this._hass.states[id];
+    if (!st) {
+      this._openDialog("Scontrino", `<div class="dm-ap-reset-note">
+        Manca il sensore dello scontrino${id ? ` (<b>${esc(id)}</b>)` : ""}.
+        Si indica con <code>scontrino_entita</code>.</div>`);
+      return;
+    }
+    const a = st.attributes || {};
+    // un valore che non e' un numero (il sensore e' `unavailable`, l'attributo
+    // e' nullo, qualcuno ci ha messo una lista) diventa un trattino: scrivere
+    // "null €" o "[object Object]" e' peggio che non scrivere niente
+    const conUnita = (v, cifre, unita) => {
+      const n = numeroVero(v);
+      return Number.isFinite(n) ? `${numero(n, cifre)} ${unita}` : "—";
+    };
+    const euro = (v) => conUnita(v, 2, "€");
+    // le voci, nell'ordine in cui il sensore le elenca
+    const voci = Object.keys(a)
+      .filter((k) => k.indexOf("voce_") === 0)
+      .map((k) => {
+        // `voce_` da sola lascerebbe la riga senza etichetta
+        const nome = k.slice(5).replace(/_+/g, " ").trim();
+        return this._statRow(
+          nome ? nome.replace(/^./, (c) => c.toUpperCase()) : "Voce",
+          euro(a[k])
+        );
+      }).join("");
+    const dettagli = [
+      a.consumi_kwh !== undefined ? this._statRow("Energia consumata", conUnita(a.consumi_kwh, 1, "kWh")) : "",
+      a.prezzo_al_kwh !== undefined ? this._statRow("Al kWh, tutto compreso", conUnita(a.prezzo_al_kwh, 4, "€")) : "",
+      a.prezzo_solo_energia !== undefined ? this._statRow("di cui la sola energia", conUnita(a.prezzo_solo_energia, 5, "€")) : "",
+    ].join("");
+    // il totale va in risalto: `_statRow` fa l'escape, quindi un <b> dentro
+    // al testo si vedrebbe scritto. Si usa la classe che hanno le altre
+    // righe forti della scheda.
+    const totale = this._statRow("Totale", euro(st.state))
+      .replace('class="dm-ap-row"', 'class="dm-ap-row dm-colore dm-forte" style="--c:#e2ad1c"');
+    const date = [
+      a.emissione_stimata ? this._statRow("Arriva verso il", String(a.emissione_stimata)) : "",
+      a.pagamento_stimato ? this._statRow("Si paga verso il", String(a.pagamento_stimato)) : "",
+    ].join("");
+    this._openDialog("Scontrino", `
+      <div class="dm-ap-sec">
+        <div class="dm-ap-sec-cap">${esc(a.periodo || "Periodo in corso")}</div>
+        ${dettagli}${voci}
+        ${totale}
+      </div>
+      ${date ? `<div class="dm-ap-sec"><div class="dm-ap-sec-cap">Quando</div>${date}</div>` : ""}
+      ${a.nota ? `<div class="dm-ap-reset-note">${esc(a.nota)}</div>` : ""}
+    `);
   }
 
   _openConsumi() {

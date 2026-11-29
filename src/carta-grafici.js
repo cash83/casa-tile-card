@@ -965,9 +965,19 @@ export const ConGrafici = (Base) => class extends Base {
       : "";
     this._cartellino.hidden = false;
     this._cartellino.style.left = Math.min(85, Math.max(15, xy[0])) + "%";
-    this._cartellino.innerHTML = "<b>" + (Math.round(punto.v * 10) / 10)
-      .toLocaleString(laLocale()) + (u ? " " + u : "") + "</b>"
-      + (quando ? "<span>" + quando + "</span>" : "");
+    // l'unita' arriva dall'entita' (un sensore MQTT o template se la scrive
+    // come vuole): se ci fosse dentro un segno di minore sfascerebbe il
+    // cartellino. Si scrive col testo, non con l'HTML.
+    this._cartellino.textContent = "";
+    const forte = document.createElement("b");
+    forte.textContent = (Math.round(punto.v * 10) / 10)
+      .toLocaleString(laLocale()) + (u ? " " + u : "");
+    this._cartellino.appendChild(forte);
+    if (quando) {
+      const q = document.createElement("span");
+      q.textContent = quando;
+      this._cartellino.appendChild(q);
+    }
   }
 
   _nascondiMirino() {

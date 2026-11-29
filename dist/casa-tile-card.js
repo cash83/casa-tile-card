@@ -8986,7 +8986,11 @@ const ConPosti = (Base) => class extends Base {
         return;
       }
       window.dispatchEvent(new CustomEvent("casa-prova-apertura", {
-        detail: { config: c },
+        // `elemento` dice CHI deve aprire: e' la casella che lui ha scelto
+        // nell'anteprima. Senza, si andava a entita'+nome e rispondevano
+        // anche caselle omonime (due pop-up, e la configurazione di quella
+        // grande che finiva addosso a una scheda del pop-up).
+        detail: { config: c, elemento: this._elementoScelto || null },
       }));
     });
     riga.append(tasto, dice);
@@ -10608,6 +10612,10 @@ const ConPosti = (Base) => class extends Base {
       // dall'elemento che ha toccato (offsetWidth, non il rettangolo sullo
       // schermo, che potrebbe essere rimpicciolito dall'anteprima)
       const chi = e.detail && e.detail.elemento;
+      // me la segno: e' LEI che deve rispondere a "Guarda come si apre".
+      // Riconoscerla da entita'+nome non basta - due caselle possono averli
+      // uguali (o tutt'e due vuoti) e aprirebbero due pop-up insieme.
+      this._elementoScelto = chi || null;
       // anche una casella stretta di griglia: la sua misura e' quella
       // buona, e scartandola finivo per prendere quella di un'altra card
       this._misuraScelta = (this._sceltaPercorso && chi && chi.offsetWidth > 24)
@@ -11083,7 +11091,7 @@ ha-form[acceso] { outline: 2px solid var(--primary-color, #5ec8ff);
 // -*- coding: utf-8 -*-
 // Che versione e': la scrivo in un posto solo.
 
-const VERSIONE = "2.97.1";
+const VERSIONE = "2.98.2";
 
 // -*- coding: utf-8 -*-
 // Il riquadro delle impostazioni.
@@ -12097,16 +12105,28 @@ const ConAnteprima = (Base) => class extends Base {
     const preso = (e) => {
       const suo = (e && e.detail && e.detail.config) || {};
       const mia = this._config || {};
+      const bersaglio = e && e.detail && e.detail.elemento;
       if (!this.isConnected || !this._dentroAnteprima()) return;
-      // QUI NON guardo se sto dentro all'anteprima di un'altra casella.
-      // Quel controllo serve a non mettersi a costruire pop-up dentro
-      // pop-up DA SOLI; questo invece me l'ha chiesto lui, una volta, con
-      // un tasto. Senza l'eccezione una scheda del pop-up - che vive
-      // sempre dentro all'anteprima della casella grande - non si apriva
-      // mai: "Guarda come si apre" restava muto e l'unico modo di vedere
-      // il pop-up era salvare. (11/11/2026)
-      if (String(suo.entity || "") !== String(mia.entity || "")
-        || String(suo.name || "") !== String(mia.name || "")) return;
+      // CHI DEVE APRIRE. Se le impostazioni dicono su quale casella hanno
+      // premuto, comanda quella e basta.
+      //
+      // Prima andavo a entita'+nome, e per far rispondere anche le schede
+      // del pop-up avevo tolto il controllo "sto dentro a un'altra
+      // anteprima" (11/11). Male: due caselle con la stessa entita' e lo
+      // stesso nome - o tutt'e due vuoti, che e' il caso normale di una
+      // scheda di servizio - rispondevano INSIEME. Si aprivano due pop-up,
+      // e la riga qui sotto rovesciava la configurazione della casella
+      // grande addosso alla scheda annidata, che cambiava faccia.
+      //
+      // Col bersaglio il problema non si pone. Senza bersaglio (ordine
+      // vecchio) resto prudente: rispondo solo se NON sono annidata.
+      if (bersaglio) {
+        if (bersaglio !== this) return;
+      } else {
+        if (this._dentroUnAltraAnteprima()) return;
+        if (String(suo.entity || "") !== String(mia.entity || "")
+          || String(suo.name || "") !== String(mia.name || "")) return;
+      }
       try {
         this._config = { ...this._config, ...suo };
         this._apriFinestra();
@@ -14189,9 +14209,19 @@ const ConGrafici = (Base) => class extends Base {
       : "";
     this._cartellino.hidden = false;
     this._cartellino.style.left = Math.min(85, Math.max(15, xy[0])) + "%";
-    this._cartellino.innerHTML = "<b>" + (Math.round(punto.v * 10) / 10)
-      .toLocaleString(laLocale()) + (u ? " " + u : "") + "</b>"
-      + (quando ? "<span>" + quando + "</span>" : "");
+    // l'unita' arriva dall'entita' (un sensore MQTT o template se la scrive
+    // come vuole): se ci fosse dentro un segno di minore sfascerebbe il
+    // cartellino. Si scrive col testo, non con l'HTML.
+    this._cartellino.textContent = "";
+    const forte = document.createElement("b");
+    forte.textContent = (Math.round(punto.v * 10) / 10)
+      .toLocaleString(laLocale()) + (u ? " " + u : "");
+    this._cartellino.appendChild(forte);
+    if (quando) {
+      const q = document.createElement("span");
+      q.textContent = quando;
+      this._cartellino.appendChild(q);
+    }
   }
 
   _nascondiMirino() {
@@ -24920,6 +24950,9 @@ const ICON_SOLE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" s
 // Le righe che puo' avere il riquadro Oggi, con il nome che si vede nell'editor.
 const ICON_ANDAMENTO$1 =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>';
+// lo scontrino: una ricevuta col bordo strappato in fondo
+const ICON_SCONTRINO =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v18l2-1.4 2 1.4 2-1.4 2 1.4 2-1.4 2 1.4V3l-2 1.4L13 3l-2 1.4L9 3 7 4.4z"/><line x1="8.5" y1="8.5" x2="15.5" y2="8.5"/><line x1="8.5" y1="12" x2="15.5" y2="12"/><line x1="8.5" y1="15.5" x2="13" y2="15.5"/></svg>';
 
 const RIGHE_OGGI = [
   { id: "consumo", nome: "Consumo (kWh presi dalla rete)", etichetta: "Consumo", colore: "#3fb4ea" },
@@ -25025,6 +25058,9 @@ class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
             <button type="button" class="dm-ap-tool dm-ap-andamento" title="Andamento">${ICON_ANDAMENTO$1}</button>
             <button type="button" class="dm-ap-tool dm-ap-stats" title="Statistiche">${ICON_CHART}</button>
             <button type="button" class="dm-ap-tool dm-ap-consumi" title="Consumi">${ICON_BOLT}</button>
+            ${this._config.scontrino_entita
+              ? `<button type="button" class="dm-ap-tool dm-ap-scontrino" title="Scontrino">${ICON_SCONTRINO}</button>`
+              : ""}
           </span>
         </div>
         ${this._tastiHtml()}
@@ -25088,6 +25124,15 @@ class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
       this._ultimoTasto = e.currentTarget;
       this._openConsumi();
     });
+    // il tasto c'e' solo se gli hanno detto quale sensore guardare
+    const tastoScontrino = this._root.querySelector(".dm-ap-scontrino");
+    if (tastoScontrino) {
+      tastoScontrino.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._ultimoTasto = e.currentTarget;
+        this._openScontrino();
+      });
+    }
     this._root.querySelector(".dm-ap-hero").addEventListener("click", (e) => {
       e.stopPropagation();
       this._openConsumi();
@@ -25203,7 +25248,10 @@ class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
 
   // --- Il conto voce per voce (aggiunta cash83) ------------------------
   _euro(v) {
-    const n = Number(v);
+    // `Number(null)` e `Number("")` fanno ZERO, e qui zero e non lo so non
+    // sono la stessa cosa: un attributo che manca mostrava "0,00 €" come
+    // se avessi speso niente. `numeroVero` li tratta per quello che sono.
+    const n = numeroVero(v);
     return Number.isFinite(n) ? `${numero(n, 2)} €` : "—";
   }
 
@@ -25579,6 +25627,70 @@ class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
       best = { label: cfg.unmeasured_label || "Non misurato", live: non };
     }
     return best ? `${best.label}: ${Math.round(best.live)} W` : "Nessuno";
+  }
+
+  // LO SCONTRINO. Rifa' le righe della bolletta leggendole da UN sensore:
+  // lo stato e' il totale, e ogni attributo che si chiama `voce_qualcosa`
+  // diventa una riga. Cosi' la scheda non sa niente di accise e canoni -
+  // le voci le decide chi scrive il sensore, e domani possono cambiare
+  // senza toccare qui.
+  _openScontrino() {
+    const id = this._config.scontrino_entita;
+    if (!this._hass) {
+      this._openDialog("Scontrino", `<div class="dm-ap-reset-note">
+        I dati non sono ancora arrivati.</div>`);
+      return;
+    }
+    const st = this._hass.states[id];
+    if (!st) {
+      this._openDialog("Scontrino", `<div class="dm-ap-reset-note">
+        Manca il sensore dello scontrino${id ? ` (<b>${esc(id)}</b>)` : ""}.
+        Si indica con <code>scontrino_entita</code>.</div>`);
+      return;
+    }
+    const a = st.attributes || {};
+    // un valore che non e' un numero (il sensore e' `unavailable`, l'attributo
+    // e' nullo, qualcuno ci ha messo una lista) diventa un trattino: scrivere
+    // "null €" o "[object Object]" e' peggio che non scrivere niente
+    const conUnita = (v, cifre, unita) => {
+      const n = numeroVero(v);
+      return Number.isFinite(n) ? `${numero(n, cifre)} ${unita}` : "—";
+    };
+    const euro = (v) => conUnita(v, 2, "€");
+    // le voci, nell'ordine in cui il sensore le elenca
+    const voci = Object.keys(a)
+      .filter((k) => k.indexOf("voce_") === 0)
+      .map((k) => {
+        // `voce_` da sola lascerebbe la riga senza etichetta
+        const nome = k.slice(5).replace(/_+/g, " ").trim();
+        return this._statRow(
+          nome ? nome.replace(/^./, (c) => c.toUpperCase()) : "Voce",
+          euro(a[k])
+        );
+      }).join("");
+    const dettagli = [
+      a.consumi_kwh !== undefined ? this._statRow("Energia consumata", conUnita(a.consumi_kwh, 1, "kWh")) : "",
+      a.prezzo_al_kwh !== undefined ? this._statRow("Al kWh, tutto compreso", conUnita(a.prezzo_al_kwh, 4, "€")) : "",
+      a.prezzo_solo_energia !== undefined ? this._statRow("di cui la sola energia", conUnita(a.prezzo_solo_energia, 5, "€")) : "",
+    ].join("");
+    // il totale va in risalto: `_statRow` fa l'escape, quindi un <b> dentro
+    // al testo si vedrebbe scritto. Si usa la classe che hanno le altre
+    // righe forti della scheda.
+    const totale = this._statRow("Totale", euro(st.state))
+      .replace('class="dm-ap-row"', 'class="dm-ap-row dm-colore dm-forte" style="--c:#e2ad1c"');
+    const date = [
+      a.emissione_stimata ? this._statRow("Arriva verso il", String(a.emissione_stimata)) : "",
+      a.pagamento_stimato ? this._statRow("Si paga verso il", String(a.pagamento_stimato)) : "",
+    ].join("");
+    this._openDialog("Scontrino", `
+      <div class="dm-ap-sec">
+        <div class="dm-ap-sec-cap">${esc(a.periodo || "Periodo in corso")}</div>
+        ${dettagli}${voci}
+        ${totale}
+      </div>
+      ${date ? `<div class="dm-ap-sec"><div class="dm-ap-sec-cap">Quando</div>${date}</div>` : ""}
+      ${a.nota ? `<div class="dm-ap-reset-note">${esc(a.nota)}</div>` : ""}
+    `);
   }
 
   _openConsumi() {

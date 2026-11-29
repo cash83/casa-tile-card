@@ -625,7 +625,11 @@ export const ConPosti = (Base) => class extends Base {
         return;
       }
       window.dispatchEvent(new CustomEvent("casa-prova-apertura", {
-        detail: { config: c },
+        // `elemento` dice CHI deve aprire: e' la casella che lui ha scelto
+        // nell'anteprima. Senza, si andava a entita'+nome e rispondevano
+        // anche caselle omonime (due pop-up, e la configurazione di quella
+        // grande che finiva addosso a una scheda del pop-up).
+        detail: { config: c, elemento: this._elementoScelto || null },
       }));
     });
     riga.append(tasto, dice);
@@ -2247,6 +2251,10 @@ export const ConPosti = (Base) => class extends Base {
       // dall'elemento che ha toccato (offsetWidth, non il rettangolo sullo
       // schermo, che potrebbe essere rimpicciolito dall'anteprima)
       const chi = e.detail && e.detail.elemento;
+      // me la segno: e' LEI che deve rispondere a "Guarda come si apre".
+      // Riconoscerla da entita'+nome non basta - due caselle possono averli
+      // uguali (o tutt'e due vuoti) e aprirebbero due pop-up insieme.
+      this._elementoScelto = chi || null;
       // anche una casella stretta di griglia: la sua misura e' quella
       // buona, e scartandola finivo per prendere quella di un'altra card
       this._misuraScelta = (this._sceltaPercorso && chi && chi.offsetWidth > 24)
