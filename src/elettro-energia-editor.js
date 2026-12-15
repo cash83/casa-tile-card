@@ -118,6 +118,28 @@ const VESTITO = {
   aspetto: ["tavolozza", "#f06e82", "colori, trasparenza e velo della finestrella"],
 };
 
+
+// Le righe dei periodi dopo il tasto "Crea contatori e costi": una riga che
+// avevi gia' e che funziona (contatore vivo) resta com'e', al massimo le metto
+// il costo se non l'aveva; le righe che il tasto non fa ("Mese scorso")
+// restano; quelle nuove si aggiungono in fondo. L'ordine e' il tuo.
+function tieniLeRighe(patch, prima, viva) {
+  const fuori = { ...patch };
+  ["periods", "periods_prev"].forEach((k) => {
+    if (!Array.isArray(fuori[k]) || !Array.isArray(prima[k])) return;
+    const nuove = fuori[k];
+    const righe = prima[k].filter(Boolean).map((v) => {
+      const n = nuove.find((x) => x && x.label === v.label);
+      if (!n) return v;
+      if (!viva(v.energy)) return n;
+      return viva(v.cost) || !n.cost ? v : { ...v, cost: n.cost };
+    });
+    nuove.forEach((n) => { if (n && !righe.some((x) => x.label === n.label)) righe.push(n); });
+    fuori[k] = righe;
+  });
+  return fuori;
+}
+
 export class CasaEnergiaEditor extends ConEditor(HTMLElement) {
   // i quattro sensori dei conti stanno dentro `periods`: li tiro fuori per
   // nome, cosi' l'ordine nell'elenco non conta
@@ -755,7 +777,20 @@ export class CasaEnergiaEditor extends ConEditor(HTMLElement) {
     this._esito.classList.remove("male");
     this._esito.textContent = "";
     try {
+      // QUELLO CHE HAI SCELTO TU RESTA (15/12/2026). Il tasto riempie i buchi:
+      // una chiave che punta gia' a un'entita' viva non la rifa' e non la
+      // cambia. Prima rifaceva tutto a modo suo: la bolletta tornava al
+      // bimestre, "Mese scorso" spariva, il costo di ieri e il risparmio
+      // tornavano ai sensori della scheda (cancellando quelli fatti apposta,
+      // con le accise vere), e in Helper restavano doppioni che non usava
+      // nessuno.
+      const prima = this._config;
+      const viva = (eid) => typeof eid === "string" && !!this._hass.states[eid];
+      const costiTuoi = [...(prima.periods || []), ...(prima.periods_prev || [])]
+        .filter((r) => r && r.label && viva(r.cost)).map((r) => r.label);
       const patch = await creaSensoriBase(this._hass, {
+        salta: viva(prima.bolletta_energia) ? ["bimestre"] : [],
+        costi_tuoi: costiTuoi,
         sorgente,
         memoria: this._config.helper_memoria || {},
         // vedi il gemello dell'elettrodomestico: il libretto di chi e' chi
@@ -766,7 +801,7 @@ export class CasaEnergiaEditor extends ConEditor(HTMLElement) {
           || this._config.prezzo_entita,
         prezzo: this._totaleTariffa(),
       }, (t) => this._dillo(t));
-      this._config = { ...this._config, ...patch };
+      this._config = { ...this._config, ...tieniLeRighe(patch, prima, viva) };
       // la memoria dei valori, se e' stata usata, si butta (patch la mette a null)
       if (patch.helper_memoria === null) delete this._config.helper_memoria;
       this._emetti();
@@ -775,6 +810,10 @@ export class CasaEnergiaEditor extends ConEditor(HTMLElement) {
       for (const [chiave, sel, nome] of [["fv_casa", ".ce-fvcasa-pick", "Fotovoltaico in casa"]]) {
         const ent = lista((this.querySelector(sel) || {}).value || this._config[chiave + "_entita"]);
         if (!ent.length) continue;
+        if (["_oggi", "_settimana", "_mese"].every((p) => viva(prima[chiave + p]))) {
+          this._dillo(nome + ": i contatori ci sono gia', li lascio.");
+          continue;
+        }
         const p = await creaFonte(this._hass, { entita: ent, nome }, (t) => this._dillo(t));
         // si spande TUTTO quello che torna: prima si tenevano solo i tre
         // contatori e la somma min_max piu' l'integrale restavano in Helper
@@ -790,7 +829,9 @@ export class CasaEnergiaEditor extends ConEditor(HTMLElement) {
       // hai ancora usato.
       const fvCasa = (this.querySelector(".ce-fvcasa-pick") || {}).value
         || this._config.fv_casa_entita;
-      if (fvCasa && (Array.isArray(fvCasa) ? fvCasa.length : true)) {
+      if (viva(prima.risparmio_oggi) && viva(prima.risparmio_mese)) {
+        this._dillo("Risparmio: ce l'hai gia', lo lascio.");
+      } else if (fvCasa && (Array.isArray(fvCasa) ? fvCasa.length : true)) {
         const piu = await creaRisparmio(this._hass, {
           fonte: Array.isArray(fvCasa) ? fvCasa[0] : fvCasa,
           prezzo_entita: this._hass.states[ID_TOTALE] ? ID_TOTALE : prezzoDellaCasa(this._hass),

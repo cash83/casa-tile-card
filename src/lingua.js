@@ -1008,7 +1008,7 @@ export const EN = {
   "Risparmio pannelli (oggi e mese)": "Panel saving (today and this month)",
   "Quello che paghi (tutto compreso)": "What you pay (everything included)",
   "Energia attuale (senza tasse)": "Energy alone (no taxes)",
-  "Bolletta (il bimestre, kWh e €)": "Bill (the two months, kWh and €)",
+  "Bolletta (mese o bimestre, kWh e €)": "Bill (month or two months, kWh and €)",
   "kWh dalla batteria (oggi e mese)": "kWh from the battery (today and this month)",
   "Top consumo": "Top consumer",
   "Fine": "End",

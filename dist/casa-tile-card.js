@@ -1008,7 +1008,7 @@ const EN = {
   "Risparmio pannelli (oggi e mese)": "Panel saving (today and this month)",
   "Quello che paghi (tutto compreso)": "What you pay (everything included)",
   "Energia attuale (senza tasse)": "Energy alone (no taxes)",
-  "Bolletta (il bimestre, kWh e €)": "Bill (the two months, kWh and €)",
+  "Bolletta (mese o bimestre, kWh e €)": "Bill (month or two months, kWh and €)",
   "kWh dalla batteria (oggi e mese)": "kWh from the battery (today and this month)",
   "Top consumo": "Top consumer",
   "Fine": "End",
@@ -11091,7 +11091,7 @@ ha-form[acceso] { outline: 2px solid var(--primary-color, #5ec8ff);
 // -*- coding: utf-8 -*-
 // Che versione e': la scrivo in un posto solo.
 
-const VERSIONE = "2.98.2";
+const VERSIONE = "2.98.3";
 
 // -*- coding: utf-8 -*-
 // Il riquadro delle impostazioni.
@@ -21917,6 +21917,11 @@ async function riallinea(hass, entryId, cambi, parla, perche) {
         }
       });
       if (!letti) return false;              // non so cosa c'e' dentro: non lo tocco
+      // Un template che usa le macro di custom_templates/luce.jinja l'hai
+      // scritto tu apposta (la bolletta vera, con le accise del mese): non lo
+      // riporto alla formula della scheda. Successo il 15/12/2026: il tasto
+      // avrebbe rimesso i costi a kWh x prezzo medio.
+      if (cambi.state !== undefined && /luce\.jinja/.test(String(ora.state || ""))) return false;
       const invio = { ...ora };
       let cambiato = false;
       Object.keys(cambi).forEach((k) => {
@@ -22472,6 +22477,13 @@ async function creaSensoriBase(hass, opzioni, dillo) {
     return eraCosto === !!costo && new RegExp("(^|[ _])" + chiave + "$", "i").test(t);
   }) || null;
   const conto = { creati: 0, riusati: 0 };
+  // QUELLO CHE HAI GIA' NON SI RIFA'. `salta`: i periodi di cui la scheda ha
+  // gia' un contatore vivo scelto da te (la bolletta: se e' mensile, un
+  // contatore del bimestre non serve a niente). `costi_tuoi`: le righe che
+  // hanno gia' un costo vivo; per quelle un costo nuovo non lo creo - lo
+  // lascerei in Helper senza nessuno che lo usa.
+  const salta = opzioni.salta || [];
+  const costiTuoi = opzioni.costi_tuoi || [];
 
   let voci = await vociDiConfigurazione(hass);
   let reg = await registro(hass);
@@ -22488,6 +22500,10 @@ async function creaSensoriBase(hass, opzioni, dillo) {
   const contatori = {};
   const nuovi = [];
   for (const [etichetta, chiave, ciclo] of PERIODI) {
+    if (salta.includes(chiave)) {
+      dillo(etichetta + ": ce l'hai gia', lo lascio com'e'.");
+      continue;
+    }
     const nome = comePrima(chiave, false) || (base + " " + chiave);
     const vecchio = libretto.mio("contatore_" + chiave, "utility_meter", nome);
     if (vecchio) {
@@ -22576,6 +22592,8 @@ async function creaSensoriBase(hass, opzioni, dillo) {
           "il costo di " + etichetta.toLowerCase() + " adesso comprende la quota fissa"
           + " e non vale zero quando il contatore non si legge");
       }
+    } else if (costiTuoi.includes(etichetta)) {
+      dillo(etichetta + ": il costo ce l'hai gia', non ne faccio un altro.");
     } else {
       dillo("Creo il costo di " + etichetta.toLowerCase() + "...");
       nuoviCosti.push([chiave, await creaCosto(hass, nome, formula,
@@ -22606,6 +22624,8 @@ async function creaSensoriBase(hass, opzioni, dillo) {
           "«costo di ieri»: ci metto la quota fissa come su «oggi» e gli tolgo lo"
           + " state_class, che su una fotografia sporcava le statistiche");
       }
+    } else if (costiTuoi.includes("Ieri")) {
+      dillo("Ieri: il costo ce l'hai gia', non ne faccio un altro.");
     } else {
       dillo("Creo il costo di ieri...");
       nuoviCosti.push(["ieri", await creaCosto(hass, nome, stato, comeOggi), nome]);
@@ -24962,7 +24982,7 @@ const RIGHE_OGGI = [
   { id: "pv_tasse", nome: "Quello che paghi (tutto compreso)", etichetta: "Paghi", colore: "#e2ad1c" },
   { id: "energia", nome: "Energia attuale (senza tasse)", etichetta: "Energia attuale", colore: "#2fbfb0" },
   { id: "mese", nome: "Mese (+ tasse)", etichetta: "Mese (+ tasse)", colore: "#a283f2" },
-  { id: "bolletta", nome: "Bolletta (il bimestre, kWh e €)", etichetta: "Bolletta", colore: "#e07b39" },
+  { id: "bolletta", nome: "Bolletta (mese o bimestre, kWh e €)", etichetta: "Bolletta", colore: "#e07b39" },
   { id: "fv_casa", nome: "kWh arrivati dal fotovoltaico, sole e batteria insieme (oggi, settimana, mese)", etichetta: "Dal fotovoltaico", colore: "#f2c53c" },
   { id: "consumo_vero", nome: "Consumo totale (rete + fotovoltaico)", etichetta: "Consumo totale", colore: "#2fbfb0" },
   { id: "top", nome: "Top consumo", etichetta: "Top consumo", colore: "#f06e82" },
@@ -25823,7 +25843,8 @@ class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
       { const x = this._root.querySelector(".dm-e-month-kwh"); if (x) x.textContent = this._val(hass, pMese.energy, 2); }
     }
     {
-      // la riga della bolletta: il bimestre, kWh e euro insieme
+      // la riga della bolletta: il periodo della bolletta (mese o bimestre),
+      // kWh e euro insieme
       const x = this._root.querySelector(".dm-e-bolletta");
       if (x) {
         const kwh = cfg.bolletta_energia ? this._val(hass, cfg.bolletta_energia, 1) : "";
@@ -25842,8 +25863,22 @@ class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
           // 55, cioe' 10,84 EUR in meno). E' lo stesso errore che i template
           // che creo io hanno gia' pagato una volta. Il bimestre comincia il
           // primo del mese dispari, come li scrivo in creaSensoriBase.
+          //
+          // MESE O BIMESTRE lo dice il contatore stesso: da un azzeramento al
+          // prossimo passa un mese o due. Dal 01/11/2026 in casa la bolletta
+          // e' MENSILE, e contare il bimestre metteva 45 giorni di quota fissa
+          // invece di 15 (52,99 EUR invece di 36,68). Mi fido della durata solo
+          // se l'ultimo azzeramento e' quello vero, a mezzanotte del primo del
+          // mese: uno rinominato a meta' periodo racconta una durata falsa, e
+          // allora resta il bimestre come prima.
           const oggi = new Date();
-          const inizio = new Date(oggi.getFullYear(), oggi.getMonth() - (oggi.getMonth() % 2), 1);
+          const att = (st && st.attributes) || {};
+          const azzerato = new Date(att.last_reset);
+          const durata = (new Date(att.next_reset) - azzerato) / 86400000;
+          const mensile = Number.isFinite(durata) && durata > 0 && durata <= 32
+            && azzerato.getDate() === 1 && azzerato.getHours() === 0 && azzerato.getMinutes() < 5;
+          const inizio = mensile ? new Date(oggi.getFullYear(), oggi.getMonth(), 1)
+            : new Date(oggi.getFullYear(), oggi.getMonth() - (oggi.getMonth() % 2), 1);
           const gg = Math.max(1, Math.round((new Date(oggi.getFullYear(), oggi.getMonth(),
             oggi.getDate()) - inizio) / 86400000) + 1);
           if (Number.isFinite(k)) euro = this._euro(k * tariffa.totale + (tariffa.quota || 0) * gg);
@@ -25939,10 +25974,17 @@ class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
       if (b) {
         const a = b.attributes || {};
         senzaEl.textContent = this._euro(numeroVero(b.state) + numeroVero(a.risparmio_fotovoltaico || 0));
-      } else if (Number.isFinite(kwhOggi) && tariffa.totale > 0) {
-        // quello che pagheresti oggi se i pannelli non ci fossero
+      } else if (costoBuono(pOggi && pOggi.cost) || (Number.isFinite(kwhOggi) && tariffa.totale > 0)) {
+        // quello che pagheresti oggi se i pannelli non ci fossero: il costo di
+        // oggi piu' il risparmio. Il costo lo prendo dal suo sensore quando
+        // c'e' (fa la bolletta vera, con le accise del mese); kWh per il
+        // prezzo tutto compreso e' solo il ripiego. Prima si faceva sempre il
+        // ripiego, e la riga non tornava con "Oggi" qui accanto.
         const risp = numeroVero((hass.states[cfg.risparmio_oggi] || {}).state) || 0;
-        senzaEl.textContent = this._euro(kwhOggi * tariffa.totale + (tariffa.quota || 0) + risp);
+        const base = costoBuono(pOggi && pOggi.cost)
+          ? numeroVero(hass.states[pOggi.cost].state)
+          : kwhOggi * tariffa.totale + (tariffa.quota || 0);
+        senzaEl.textContent = this._euro(base + risp);
       } else senzaEl.textContent = "\u2014";
     }
     const soloEl = this._root.querySelector(".dm-e-solo");
@@ -26089,6 +26131,28 @@ const VESTITO$1 = {
   barre: ["barre", "#4fb0d8", "le barre dei circuiti sotto alla scheda"],
   aspetto: ["tavolozza", "#f06e82", "colori, trasparenza e velo della finestrella"],
 };
+
+
+// Le righe dei periodi dopo il tasto "Crea contatori e costi": una riga che
+// avevi gia' e che funziona (contatore vivo) resta com'e', al massimo le metto
+// il costo se non l'aveva; le righe che il tasto non fa ("Mese scorso")
+// restano; quelle nuove si aggiungono in fondo. L'ordine e' il tuo.
+function tieniLeRighe(patch, prima, viva) {
+  const fuori = { ...patch };
+  ["periods", "periods_prev"].forEach((k) => {
+    if (!Array.isArray(fuori[k]) || !Array.isArray(prima[k])) return;
+    const nuove = fuori[k];
+    const righe = prima[k].filter(Boolean).map((v) => {
+      const n = nuove.find((x) => x && x.label === v.label);
+      if (!n) return v;
+      if (!viva(v.energy)) return n;
+      return viva(v.cost) || !n.cost ? v : { ...v, cost: n.cost };
+    });
+    nuove.forEach((n) => { if (n && !righe.some((x) => x.label === n.label)) righe.push(n); });
+    fuori[k] = righe;
+  });
+  return fuori;
+}
 
 class CasaEnergiaEditor extends ConEditor(HTMLElement) {
   // i quattro sensori dei conti stanno dentro `periods`: li tiro fuori per
@@ -26727,7 +26791,20 @@ class CasaEnergiaEditor extends ConEditor(HTMLElement) {
     this._esito.classList.remove("male");
     this._esito.textContent = "";
     try {
+      // QUELLO CHE HAI SCELTO TU RESTA (15/12/2026). Il tasto riempie i buchi:
+      // una chiave che punta gia' a un'entita' viva non la rifa' e non la
+      // cambia. Prima rifaceva tutto a modo suo: la bolletta tornava al
+      // bimestre, "Mese scorso" spariva, il costo di ieri e il risparmio
+      // tornavano ai sensori della scheda (cancellando quelli fatti apposta,
+      // con le accise vere), e in Helper restavano doppioni che non usava
+      // nessuno.
+      const prima = this._config;
+      const viva = (eid) => typeof eid === "string" && !!this._hass.states[eid];
+      const costiTuoi = [...(prima.periods || []), ...(prima.periods_prev || [])]
+        .filter((r) => r && r.label && viva(r.cost)).map((r) => r.label);
       const patch = await creaSensoriBase(this._hass, {
+        salta: viva(prima.bolletta_energia) ? ["bimestre"] : [],
+        costi_tuoi: costiTuoi,
         sorgente,
         memoria: this._config.helper_memoria || {},
         // vedi il gemello dell'elettrodomestico: il libretto di chi e' chi
@@ -26738,7 +26815,7 @@ class CasaEnergiaEditor extends ConEditor(HTMLElement) {
           || this._config.prezzo_entita,
         prezzo: this._totaleTariffa(),
       }, (t) => this._dillo(t));
-      this._config = { ...this._config, ...patch };
+      this._config = { ...this._config, ...tieniLeRighe(patch, prima, viva) };
       // la memoria dei valori, se e' stata usata, si butta (patch la mette a null)
       if (patch.helper_memoria === null) delete this._config.helper_memoria;
       this._emetti();
@@ -26747,6 +26824,10 @@ class CasaEnergiaEditor extends ConEditor(HTMLElement) {
       for (const [chiave, sel, nome] of [["fv_casa", ".ce-fvcasa-pick", "Fotovoltaico in casa"]]) {
         const ent = lista((this.querySelector(sel) || {}).value || this._config[chiave + "_entita"]);
         if (!ent.length) continue;
+        if (["_oggi", "_settimana", "_mese"].every((p) => viva(prima[chiave + p]))) {
+          this._dillo(nome + ": i contatori ci sono gia', li lascio.");
+          continue;
+        }
         const p = await creaFonte(this._hass, { entita: ent, nome }, (t) => this._dillo(t));
         // si spande TUTTO quello che torna: prima si tenevano solo i tre
         // contatori e la somma min_max piu' l'integrale restavano in Helper
@@ -26762,7 +26843,9 @@ class CasaEnergiaEditor extends ConEditor(HTMLElement) {
       // hai ancora usato.
       const fvCasa = (this.querySelector(".ce-fvcasa-pick") || {}).value
         || this._config.fv_casa_entita;
-      if (fvCasa && (Array.isArray(fvCasa) ? fvCasa.length : true)) {
+      if (viva(prima.risparmio_oggi) && viva(prima.risparmio_mese)) {
+        this._dillo("Risparmio: ce l'hai gia', lo lascio.");
+      } else if (fvCasa && (Array.isArray(fvCasa) ? fvCasa.length : true)) {
         const piu = await creaRisparmio(this._hass, {
           fonte: Array.isArray(fvCasa) ? fvCasa[0] : fvCasa,
           prezzo_entita: this._hass.states[ID_TOTALE] ? ID_TOTALE : prezzoDellaCasa(this._hass),

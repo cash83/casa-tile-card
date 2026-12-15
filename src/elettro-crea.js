@@ -141,6 +141,11 @@ async function riallinea(hass, entryId, cambi, parla, perche) {
         }
       });
       if (!letti) return false;              // non so cosa c'e' dentro: non lo tocco
+      // Un template che usa le macro di custom_templates/luce.jinja l'hai
+      // scritto tu apposta (la bolletta vera, con le accise del mese): non lo
+      // riporto alla formula della scheda. Successo il 15/12/2026: il tasto
+      // avrebbe rimesso i costi a kWh x prezzo medio.
+      if (cambi.state !== undefined && /luce\.jinja/.test(String(ora.state || ""))) return false;
       const invio = { ...ora };
       let cambiato = false;
       Object.keys(cambi).forEach((k) => {
@@ -696,6 +701,13 @@ export async function creaSensoriBase(hass, opzioni, dillo) {
     return eraCosto === !!costo && new RegExp("(^|[ _])" + chiave + "$", "i").test(t);
   }) || null;
   const conto = { creati: 0, riusati: 0 };
+  // QUELLO CHE HAI GIA' NON SI RIFA'. `salta`: i periodi di cui la scheda ha
+  // gia' un contatore vivo scelto da te (la bolletta: se e' mensile, un
+  // contatore del bimestre non serve a niente). `costi_tuoi`: le righe che
+  // hanno gia' un costo vivo; per quelle un costo nuovo non lo creo - lo
+  // lascerei in Helper senza nessuno che lo usa.
+  const salta = opzioni.salta || [];
+  const costiTuoi = opzioni.costi_tuoi || [];
 
   let voci = await vociDiConfigurazione(hass);
   let reg = await registro(hass);
@@ -712,6 +724,10 @@ export async function creaSensoriBase(hass, opzioni, dillo) {
   const contatori = {};
   const nuovi = [];
   for (const [etichetta, chiave, ciclo] of PERIODI) {
+    if (salta.includes(chiave)) {
+      dillo(etichetta + ": ce l'hai gia', lo lascio com'e'.");
+      continue;
+    }
     const nome = comePrima(chiave, false) || (base + " " + chiave);
     const vecchio = libretto.mio("contatore_" + chiave, "utility_meter", nome);
     if (vecchio) {
@@ -800,6 +816,8 @@ export async function creaSensoriBase(hass, opzioni, dillo) {
           "il costo di " + etichetta.toLowerCase() + " adesso comprende la quota fissa"
           + " e non vale zero quando il contatore non si legge");
       }
+    } else if (costiTuoi.includes(etichetta)) {
+      dillo(etichetta + ": il costo ce l'hai gia', non ne faccio un altro.");
     } else {
       dillo("Creo il costo di " + etichetta.toLowerCase() + "...");
       nuoviCosti.push([chiave, await creaCosto(hass, nome, formula,
@@ -830,6 +848,8 @@ export async function creaSensoriBase(hass, opzioni, dillo) {
           "«costo di ieri»: ci metto la quota fissa come su «oggi» e gli tolgo lo"
           + " state_class, che su una fotografia sporcava le statistiche");
       }
+    } else if (costiTuoi.includes("Ieri")) {
+      dillo("Ieri: il costo ce l'hai gia', non ne faccio un altro.");
     } else {
       dillo("Creo il costo di ieri...");
       nuoviCosti.push(["ieri", await creaCosto(hass, nome, stato, comeOggi), nome]);

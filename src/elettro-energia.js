@@ -38,7 +38,7 @@ export const RIGHE_OGGI = [
   { id: "pv_tasse", nome: "Quello che paghi (tutto compreso)", etichetta: "Paghi", colore: "#e2ad1c" },
   { id: "energia", nome: "Energia attuale (senza tasse)", etichetta: "Energia attuale", colore: "#2fbfb0" },
   { id: "mese", nome: "Mese (+ tasse)", etichetta: "Mese (+ tasse)", colore: "#a283f2" },
-  { id: "bolletta", nome: "Bolletta (il bimestre, kWh e €)", etichetta: "Bolletta", colore: "#e07b39" },
+  { id: "bolletta", nome: "Bolletta (mese o bimestre, kWh e €)", etichetta: "Bolletta", colore: "#e07b39" },
   { id: "fv_casa", nome: "kWh arrivati dal fotovoltaico, sole e batteria insieme (oggi, settimana, mese)", etichetta: "Dal fotovoltaico", colore: "#f2c53c" },
   { id: "consumo_vero", nome: "Consumo totale (rete + fotovoltaico)", etichetta: "Consumo totale", colore: "#2fbfb0" },
   { id: "top", nome: "Top consumo", etichetta: "Top consumo", colore: "#f06e82" },
@@ -899,7 +899,8 @@ export class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
       { const x = this._root.querySelector(".dm-e-month-kwh"); if (x) x.textContent = this._val(hass, pMese.energy, 2); }
     }
     {
-      // la riga della bolletta: il bimestre, kWh e euro insieme
+      // la riga della bolletta: il periodo della bolletta (mese o bimestre),
+      // kWh e euro insieme
       const x = this._root.querySelector(".dm-e-bolletta");
       if (x) {
         const kwh = cfg.bolletta_energia ? this._val(hass, cfg.bolletta_energia, 1) : "";
@@ -918,8 +919,22 @@ export class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
           // 55, cioe' 10,84 EUR in meno). E' lo stesso errore che i template
           // che creo io hanno gia' pagato una volta. Il bimestre comincia il
           // primo del mese dispari, come li scrivo in creaSensoriBase.
+          //
+          // MESE O BIMESTRE lo dice il contatore stesso: da un azzeramento al
+          // prossimo passa un mese o due. Dal 01/11/2026 in casa la bolletta
+          // e' MENSILE, e contare il bimestre metteva 45 giorni di quota fissa
+          // invece di 15 (52,99 EUR invece di 36,68). Mi fido della durata solo
+          // se l'ultimo azzeramento e' quello vero, a mezzanotte del primo del
+          // mese: uno rinominato a meta' periodo racconta una durata falsa, e
+          // allora resta il bimestre come prima.
           const oggi = new Date();
-          const inizio = new Date(oggi.getFullYear(), oggi.getMonth() - (oggi.getMonth() % 2), 1);
+          const att = (st && st.attributes) || {};
+          const azzerato = new Date(att.last_reset);
+          const durata = (new Date(att.next_reset) - azzerato) / 86400000;
+          const mensile = Number.isFinite(durata) && durata > 0 && durata <= 32
+            && azzerato.getDate() === 1 && azzerato.getHours() === 0 && azzerato.getMinutes() < 5;
+          const inizio = mensile ? new Date(oggi.getFullYear(), oggi.getMonth(), 1)
+            : new Date(oggi.getFullYear(), oggi.getMonth() - (oggi.getMonth() % 2), 1);
           const gg = Math.max(1, Math.round((new Date(oggi.getFullYear(), oggi.getMonth(),
             oggi.getDate()) - inizio) / 86400000) + 1);
           if (Number.isFinite(k)) euro = this._euro(k * tariffa.totale + (tariffa.quota || 0) * gg);
@@ -1015,10 +1030,17 @@ export class CasaEnergia extends ConGrafico(ConFinestrelle(HTMLElement)) {
       if (b) {
         const a = b.attributes || {};
         senzaEl.textContent = this._euro(numeroVero(b.state) + numeroVero(a.risparmio_fotovoltaico || 0));
-      } else if (Number.isFinite(kwhOggi) && tariffa.totale > 0) {
-        // quello che pagheresti oggi se i pannelli non ci fossero
+      } else if (costoBuono(pOggi && pOggi.cost) || (Number.isFinite(kwhOggi) && tariffa.totale > 0)) {
+        // quello che pagheresti oggi se i pannelli non ci fossero: il costo di
+        // oggi piu' il risparmio. Il costo lo prendo dal suo sensore quando
+        // c'e' (fa la bolletta vera, con le accise del mese); kWh per il
+        // prezzo tutto compreso e' solo il ripiego. Prima si faceva sempre il
+        // ripiego, e la riga non tornava con "Oggi" qui accanto.
         const risp = numeroVero((hass.states[cfg.risparmio_oggi] || {}).state) || 0;
-        senzaEl.textContent = this._euro(kwhOggi * tariffa.totale + (tariffa.quota || 0) + risp);
+        const base = costoBuono(pOggi && pOggi.cost)
+          ? numeroVero(hass.states[pOggi.cost].state)
+          : kwhOggi * tariffa.totale + (tariffa.quota || 0);
+        senzaEl.textContent = this._euro(base + risp);
       } else senzaEl.textContent = "\u2014";
     }
     const soloEl = this._root.querySelector(".dm-e-solo");
