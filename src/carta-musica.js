@@ -498,6 +498,55 @@ export const ConMusica = (Base) => class extends Base {
       }).catch(() => null);
   }
 
+  // Il collegamento a "mass_queue", l'aggiunta che sa mandare comandi DIRETTI
+  // a Music Assistant. Vale oro: il servizio ufficiale di Home Assistant non
+  // ha il campo "providers", e senza quello MA prende una scorciatoia (se in
+  // libreria c'e' gia' un nome uguale, NON chiede nemmeno al provider). Per
+  // questo cercando "anni90" usciva una riga sola. Se l'aggiunta non c'e' si
+  // va avanti col servizio ufficiale, che trova meno ma c'e' sempre.
+  _massCmd(comando, dati) {
+    return this._collegamentoCoda().then((cfg) => {
+      if (!cfg) return null;
+      return this._hass.callWS({
+        type: "call_service", domain: "mass_queue", service: "send_command",
+        service_data: {
+          config_entry_id: cfg, command: comando, data: dati || {} },
+        return_response: true,
+      }).then((r) => (r && r.response && r.response.result) || null);
+    }).catch(() => null);
+  }
+
+  // Quali fonti interrogare. Stessa regola del frontend di Music Assistant:
+  // i servizi in streaming si chiamano col dominio (l'account e' uno solo),
+  // gli altri con l'istanza; e si tengono solo quelli che sanno cercare.
+  _fontiRicerca() {
+    if (this._fonti) return Promise.resolve(this._fonti);
+    return this._massCmd("providers", {}).then((elenco) => {
+      if (!Array.isArray(elenco)) return null;
+      const nomi = [];
+      elenco.forEach((p) => {
+        if (!p || !p.available) return;
+        if (!(p.supported_features || []).includes("search")) return;
+        const id = p.is_streaming_provider ? p.domain : p.instance_id;
+        if (id && nomi.indexOf(id) < 0) nomi.push(id);
+      });
+      if (!nomi.length) return null;
+      this._fonti = ["library"].concat(nomi);
+      return this._fonti;
+    });
+  }
+
+  // una voce come la manda MA: le foto stanno in metadata.images
+  _vocediMA(v) {
+    const im = v && v.metadata && v.metadata.images;
+    const chi = Array.isArray(v.artists)
+      ? v.artists.map((a) => a && a.name).filter(Boolean).join(", ")
+      : (v.owner || "");
+    return { nome: v.name || "", chi,
+      foto: (Array.isArray(im) && im.length && im[0].path) || "",
+      uri: v.uri, tipo: v.media_type };
+  }
+
   _cerca() {
     const pan = this._panCerca;
     if (!pan || !this._hass) return;
@@ -512,7 +561,50 @@ export const ConMusica = (Base) => class extends Base {
         + "Assistant: qui non lo trovo.</div>");
       return;
     }
-    const dati = { config_entry_id: collegamento, name: testo, limit: 20 };
+    // i due limiti sono quelli di Music Assistant, presi dal suo
+    // useProgressiveSearch: { single: 50, multi: 8 }. Il limite e' PER TIPO,
+    // percio' con una pastiglia accesa ne chiede tanti, e con "Tutto" pochi
+    // per ogni tipo, se no un tipo solo riempirebbe tutto il riquadro
+    const quanti = this._tipoCerca ? 50 : 8;
+    const ORDINE = ["track", "artist", "album", "playlist", "radio"];
+    const tipi = this._tipoCerca ? [this._tipoCerca] : ORDINE;
+    const mostra = (trovati) => {
+      RICERCHE.set((this._config && this._config.entity) || "",
+        { testo, tipo: this._tipoCerca || "", trovati });
+      this._scriviEsiti(trovati, eid);
+    };
+    // 1) la strada buona: comando diretto, con le fonti elencate. Cosi' MA
+    //    non prende la scorciatoia e risponde come alla sua schermata.
+    return this._fontiRicerca().then((fonti) => {
+      if (!fonti) return null;
+      return this._massCmd("music/search", { search_query: testo,
+        media_types: tipi, limit: quanti, providers: fonti });
+    }).then((res) => {
+      if (!res) return null;
+      const SACCHI = { track: "tracks", artist: "artists", album: "albums",
+        playlist: "playlists", radio: "radio" };
+      const trovati = [];
+      tipi.forEach((tp) => {
+        (res[SACCHI[tp]] || []).forEach((v) => trovati.push(this._vocediMA(v)));
+      });
+      mostra(trovati);
+      return true;
+    }).then((fatto) => {
+      if (fatto) return null;
+      return this._cercaColServizio(testo, quanti, eid, collegamento, mostra);
+    }).catch(() => this._cercaColServizio(
+      testo, quanti, eid, collegamento, mostra))
+      .catch((e) => {
+        esiti.innerHTML = '<div class="c-nota">'
+          + T("La ricerca non ha risposto (")
+          + ((e && e.message) || T("errore")) + ")</div>";
+      });
+    });
+  }
+
+  // il ripiego: il servizio ufficiale di Home Assistant
+  _cercaColServizio(testo, quanti, eid, collegamento, mostra) {
+    const dati = { config_entry_id: collegamento, name: testo, limit: quanti };
     if (this._tipoCerca) dati.media_type = [this._tipoCerca];
     return this._hass.callWS({
       type: "call_service", domain: "music_assistant", service: "search",
@@ -532,40 +624,186 @@ export const ConMusica = (Base) => class extends Base {
             foto: v.image || "", uri: v.uri, tipo: v.media_type });
         });
       });
-      RICERCHE.set((this._config && this._config.entity) || "",
-        { testo, tipo: this._tipoCerca || "", trovati });
-      this._scriviEsiti(trovati, eid);
-    }).catch((e) => {
-      esiti.innerHTML = '<div class="c-nota">' + T("La ricerca non ha risposto (")
-        + ((e && e.message) || T("errore")) + ")</div>";
+      mostra(trovati);
     });
+  }
+
+  // COME FA MUSIC ASSISTANT (guardata la sua schermata il 18/12/2026):
+  // i risultati non sono un elenco unico ma GRUPPI col loro titoletto -
+  // Tracce, Artisti, Album, Playlist, Radio - cinque per gruppo e un
+  // "Mostra altro" che apre il resto. Prima la casella li sputava tutti di
+  // fila, mescolati, e con un filtro addosso sembrava rotta.
+  // Il menu dei tre puntini su un risultato, come quello di Music Assistant.
+  // Per ora l'unica azione e' mettere il brano in una playlist, ma e' fatto
+  // per reggerne altre senza rifarlo.
+  _azioniEsito(v, eid) {
+    const pan = this._panCerca;
+    if (!pan) return;
+    this._chiudiAzioni();
+    const m = document.createElement("div");
+    m.className = "c-azioni";
+    m.addEventListener("click", (e) => e.stopPropagation());
+    const testa = document.createElement("div");
+    testa.className = "a-testa";
+    testa.textContent = v.nome || "";
+    m.appendChild(testa);
+    const corpo = document.createElement("div");
+    corpo.className = "a-corpo";
+    m.appendChild(corpo);
+    const voce = document.createElement("button");
+    voce.type = "button";
+    voce.className = "a-voce";
+    voce.textContent = T("Aggiungi a playlist");
+    voce.addEventListener("click", () => this._elencoPlaylist(v, corpo));
+    corpo.appendChild(voce);
+    pan.appendChild(m);
+    this._fuoriAzioni = (e) => {
+      if (e.composedPath && e.composedPath().indexOf(m) >= 0) return;
+      this._chiudiAzioni();
+    };
+    setTimeout(() => document.addEventListener("click", this._fuoriAzioni), 0);
+    this._panAzioni = m;
+    void eid;
+  }
+
+  _chiudiAzioni() {
+    if (this._fuoriAzioni) {
+      document.removeEventListener("click", this._fuoriAzioni);
+      this._fuoriAzioni = null;
+    }
+    if (this._panAzioni) { this._panAzioni.remove(); this._panAzioni = null; }
+  }
+
+  _elencoPlaylist(v, corpo) {
+    corpo.innerHTML = TH('<div class="c-nota">Un momento...</div>');
+    this._collegamentoMA(this._config.entity).then((cfg) => {
+      if (!cfg) return null;
+      return this._hass.callWS({
+        type: "call_service", domain: "music_assistant", service: "get_library",
+        service_data: { config_entry_id: cfg, media_type: "playlist",
+          limit: 100 },
+        return_response: true,
+      }).then((r) => ((r && r.response && r.response.items) || []));
+    }).then((liste) => {
+      corpo.innerHTML = "";
+      if (!liste || !liste.length) {
+        corpo.innerHTML = TH('<div class="c-nota">Non hai playlist in '
+          + "libreria.</div>");
+        return;
+      }
+      liste.forEach((pl) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "a-voce";
+        b.textContent = pl.name || "";
+        b.addEventListener("click", () => this._mettiInPlaylist(v, pl, corpo));
+        corpo.appendChild(b);
+      });
+    }).catch(() => {
+      corpo.innerHTML = TH('<div class="c-nota">Non sono riuscito a leggere '
+        + "le playlist.</div>");
+    });
+  }
+
+  _mettiInPlaylist(v, pl, corpo) {
+    // add_playlist_tracks vuole il numero della playlist in libreria, e
+    // quello sta in fondo al suo uri: library://playlist/16
+    const num = String(pl.uri || "").split("/").pop();
+    if (!num || !v.uri) return;
+    corpo.innerHTML = TH('<div class="c-nota">Lo sto aggiungendo...</div>');
+    this._massCmd("music/playlists/add_playlist_tracks",
+      { db_playlist_id: num, uris: [v.uri] }).then((r) => {
+      if (r === null) {
+        corpo.innerHTML = TH('<div class="c-nota">Per aggiungere serve '
+          + "l'aggiunta mass_queue, qui non c'e'.</div>");
+        return;
+      }
+      corpo.innerHTML = '<div class="c-nota">' + T("Aggiunto a ")
+        + (pl.name || "") + "</div>";
+      setTimeout(() => this._chiudiAzioni(), 1400);
+    }).catch(() => {
+      corpo.innerHTML = TH('<div class="c-nota">Non ci sono riuscito.</div>');
     });
   }
 
   _scriviEsiti(elenco, eid) {
     const esiti = this._panCerca.querySelector(".c-esiti");
+    this._chiudiAzioni();
     esiti.innerHTML = "";
     if (!elenco.length) {
       esiti.innerHTML = TH('<div class="c-nota">Non ho trovato niente.</div>');
       return;
     }
+    const TITOLI = { track: "Tracce", artist: "Artisti", album: "Album",
+      playlist: "Playlist", radio: "Radio", podcast: "Podcast",
+      audiobook: "Audiolibri" };
+    // l'ordine e' quello di Music Assistant, e quello che non conosco va in
+    // fondo invece di sparire
+    const ordine = ["track", "artist", "album", "playlist", "radio",
+      "podcast", "audiobook"];
+    const gruppi = new Map();
     elenco.forEach((v) => {
-      const riga = document.createElement("div");
-      riga.className = "esito";
-      riga.innerHTML = (v.foto ? '<img alt="">' : '<i class="vuota"></i>')
-        + '<span class="dati"><b></b><i></i></span>';
-      if (v.foto) riga.querySelector("img").src = v.foto;
-      riga.querySelector("b").textContent = v.nome;
-      riga.querySelector(".dati i").textContent = v.chi
+      const t = String(v.tipo || "");
+      if (!gruppi.has(t)) gruppi.set(t, []);
+      gruppi.get(t).push(v);
+    });
+    const chiavi = [...gruppi.keys()].sort((a, b) => {
+      const ia = ordine.indexOf(a), ib = ordine.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+    const riga = (v) => {
+      const el = document.createElement("div");
+      el.className = "esito";
+      el.innerHTML = (v.foto ? '<img alt="">' : '<i class="vuota"></i>')
+        + '<span class="dati"><b></b><i></i></span>'
+        + '<button class="e-piu" type="button" title="Altro">'
+        + '<ha-icon icon="mdi:dots-vertical"></ha-icon></button>';
+      el.querySelector(".e-piu").addEventListener("click", (e) => {
+        // i tre puntini non devono far partire la musica
+        e.stopPropagation();
+        this._azioniEsito(v, eid);
+      });
+      if (v.foto) el.querySelector("img").src = v.foto;
+      el.querySelector("b").textContent = v.nome;
+      el.querySelector(".dati i").textContent = v.chi
         || (v.tipo ? String(v.tipo) : "");
-      riga.addEventListener("click", () => {
+      el.addEventListener("click", () => {
         if (!v.uri) return;
         this._hass.callService("music_assistant", "play_media",
           { entity_id: eid, media_id: v.uri, media_type: v.tipo || "track" });
         this._apriCerca(false);
         setTimeout(() => this._chiediCoda(eid), 1200);
       });
-      esiti.appendChild(riga);
+      return el;
+    };
+    chiavi.forEach((t) => {
+      const voci = gruppi.get(t);
+      // con un tipo solo (ha scelto una pastiglia) il titoletto non serve:
+      // lo dice gia' la pastiglia accesa
+      if (chiavi.length > 1) {
+        const cap = document.createElement("div");
+        cap.className = "c-gruppo";
+        cap.textContent = T(TITOLI[t] || t || "Altro");
+        esiti.appendChild(cap);
+      }
+      // col filtro acceso c'e' un tipo solo e Music Assistant li elenca TUTTI,
+      // scorrendo: il taglio a 5 serve solo quando i gruppi sono piu' d'uno,
+      // se no i primi mangerebbero lo spazio agli altri
+      const QUANTI = chiavi.length > 1 ? 5 : voci.length;
+      voci.slice(0, QUANTI).forEach((v) => esiti.appendChild(riga(v)));
+      if (voci.length > QUANTI) {
+        const piu = document.createElement("button");
+        piu.type = "button";
+        piu.className = "c-ancora";
+        piu.textContent = T("Mostra altro");
+        piu.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const dopo = piu.nextSibling;
+          voci.slice(QUANTI).forEach((v) => esiti.insertBefore(riga(v), dopo));
+          piu.remove();
+        });
+        esiti.appendChild(piu);
+      }
     });
   }
 

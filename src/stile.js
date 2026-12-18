@@ -1311,7 +1311,25 @@ svg.icona, .iconaHa, .iconaFoto { opacity: var(--icona-opaca, 1); }
   padding: 3px 9px; border-radius: 999px; background: rgba(255,255,255,.07); }
 .pannello.cerca .c-tipi button[scelto] { background: #fff; color: #111; }
 .pannello.cerca .c-esiti { overflow: auto; display: flex;
-  flex-direction: column; gap: 2px; }
+  flex-direction: column; gap: 2px;
+  /* col filtro acceso le righe sono tante: senza min-height un figlio flex
+     non si stringe sotto il suo contenuto e l'elenco sfonda invece di scorrere */
+  flex: 1 1 auto; min-height: 0; }
+/* i titoletti dei gruppi e il "Mostra altro", come li fa Music Assistant */
+.pannello.cerca .c-gruppo {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .07em;
+  text-transform: uppercase; opacity: .55; padding: 9px 6px 3px;
+}
+.pannello.cerca .c-gruppo:first-child { padding-top: 2px; }
+.pannello.cerca .c-ancora {
+  appearance: none; border: none; background: transparent; cursor: pointer;
+  font: inherit; font-size: 11.5px; font-weight: 600; padding: 6px;
+  color: var(--secondary-text-color, #8ea0b8); text-align: center;
+  border-radius: 9px;
+}
+.pannello.cerca .c-ancora:hover {
+  background: rgba(255,255,255,.08); color: var(--primary-text-color, #eaf1fb);
+}
 .pannello.cerca .esito { display: flex; align-items: center; gap: 8px;
   padding: 4px 6px; border-radius: 9px; cursor: pointer; }
 .pannello.cerca .esito:hover { background: rgba(255,255,255,.1); }
@@ -1324,6 +1342,28 @@ svg.icona, .iconaHa, .iconaFoto { opacity: var(--icona-opaca, 1); }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pannello.cerca .esito i { font-size: 11px; font-style: normal; opacity: .55;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* i tre puntini su ogni risultato, come quelli di Music Assistant */
+.pannello.cerca .esito .dati { flex: 1 1 auto; }
+.pannello.cerca .esito .e-piu { all: unset; cursor: pointer; flex: none;
+  width: 26px; height: 26px; display: grid; place-items: center;
+  border-radius: 7px; opacity: .45; --mdc-icon-size: 17px; }
+.pannello.cerca .esito .e-piu:hover { opacity: 1;
+  background: rgba(255,255,255,.12); }
+/* il pannellino delle azioni: sta dentro il riquadro Cerca, non fuori */
+.pannello.cerca .c-azioni { position: absolute; inset: auto 10px 10px 10px;
+  z-index: 6; max-height: calc(100% - 20px); overflow: auto;
+  border-radius: 12px; padding: 8px; display: flex; flex-direction: column;
+  background: #1b2433; box-shadow: 0 10px 30px rgba(0,0,0,.55);
+  border: 1px solid rgba(255,255,255,.09); }
+.pannello.cerca .c-azioni .a-testa { font-size: 11px; opacity: .55;
+  padding: 2px 6px 6px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.pannello.cerca .c-azioni .a-corpo { display: flex; flex-direction: column;
+  gap: 2px; min-height: 0; overflow: auto; }
+.pannello.cerca .c-azioni .a-voce { all: unset; cursor: pointer;
+  font-size: 12.5px; padding: 7px 8px; border-radius: 8px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pannello.cerca .c-azioni .a-voce:hover { background: rgba(255,255,255,.1); }
 .pannello.cerca .c-nota { font-size: 12px; opacity: .6; padding: 8px 4px; }
 
 :host([pienoschermo]) { position: fixed; inset: 0; z-index: 99;

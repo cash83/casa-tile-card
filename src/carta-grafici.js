@@ -437,14 +437,21 @@ export const ConGrafici = (Base) => class extends Base {
         // riaprendosi da solo il riquadro restava senza
         if (!this._panCerca.hidden) {
           const prima = RICERCHE.get(c.entity);
-          if (prima) this._tipoCerca = prima.tipo;
+          // SI RIAPRE SEMPRE SU "TUTTO", come fa Music Assistant. Prima si
+          // riprendeva il filtro dell'ultima volta: uno che aveva cercato
+          // una volta fra le Playlist se lo ritrovava addosso giorni dopo,
+          // vedeva un risultato solo e pensava che la ricerca fosse rotta.
+          this._tipoCerca = "";
           this._disegnaTipiCerca();
           if (prima) {
             const campo = this._panCerca.querySelector(".c-testo");
             if (campo && !campo.value) campo.value = prima.testo;
             const esiti = this._panCerca.querySelector(".c-esiti");
             if (esiti && !esiti.children.length) {
-              this._scriviEsiti(prima.trovati, c.entity);
+              // quelli di prima erano filtrati: adesso il filtro non c'e'
+              // piu', quindi li rifaccio invece di mostrare mezza verita'
+              if (prima.tipo) this._cerca();
+              else this._scriviEsiti(prima.trovati, c.entity);
             }
           }
         }
