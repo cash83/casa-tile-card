@@ -537,6 +537,8 @@ export const EN = {
   "Radio": "Radio",
   "Recenti": "Recent",
   "Schermo intero": "Full screen",
+  "Scegli la cassa": "Choose the speaker",
+  "Nessuna cassa trovata": "No speaker found",
   "Sereno": "Clear",
   "Sfoglia la musica": "Browse the music",
   "Successivo": "Next",

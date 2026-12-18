@@ -74,9 +74,15 @@ export class CasaTile extends ConMusica(ConPezzi(ConFinestra(ConAnteprima(ConGra
     // lui sposta), la casella si dimenticava la cassa che stava suonando e
     // tornava a quella scritta - ferma, quindi senza copertina, senza barra
     // del tempo e senza sfondo, proprio mentre lui sistemava i pezzi.
-    if (!this._scelto && this._lettori().length > 1) {
+    if (!this._scelto && this._base && this._base.disposizione === "ytmusic") {
       const ricordato = this._leggiScelto();
-      if (ricordato && this._lettori().includes(ricordato)) this._scelto = ricordato;
+      // con l'elenco scritto a mano la cassa deve essere di quelle; senza
+      // elenco (si sceglie dall'icona nella casella) basta che esista ancora
+      const elenco = this._lettori();
+      const buona = elenco.length > 1
+        ? elenco.includes(ricordato)
+        : !!(ricordato && this._hass && this._hass.states[ricordato]);
+      if (ricordato && buona) this._scelto = ricordato;
     }
     // NON si rifa' da zero: il contenuto della casella e' sempre lo stesso e
     // rifarlo chiuderebbe i riquadri aperti a ogni ritocco delle impostazioni
@@ -274,6 +280,11 @@ export class CasaTile extends ConMusica(ConPezzi(ConFinestra(ConAnteprima(ConGra
           <button class="t-sfoglia" type="button" title="Sfoglia la musica"><ha-icon icon="mdi:folder-music"></ha-icon></button>
           <button class="t-coda" type="button" title="Mostra la coda"><ha-icon icon="mdi:playlist-music"></ha-icon></button>
           <button class="t-pieno" type="button" title="Schermo intero"><ha-icon icon="mdi:fullscreen"></ha-icon></button>
+          <button class="t-casse" type="button" title="Scegli la cassa"><ha-icon icon="mdi:speaker-multiple"></ha-icon></button>
+        </div>
+        <div class="pannello sceltacassa" hidden>
+          <div class="p-testa"><span>Scegli la cassa</span><button class="p-chiudi" type="button">&times;</button></div>
+          <div class="p-corpo"></div>
         </div>
         <button class="ytcuore" type="button" hidden title="Preferito"><ha-icon icon="mdi:heart-outline"></ha-icon></button>
         <div class="pannello incoda" hidden>
@@ -432,6 +443,7 @@ export class CasaTile extends ConMusica(ConPezzi(ConFinestra(ConAnteprima(ConGra
     this._codaBox = root.querySelector(".ytcoda");
     this._panCoda = root.querySelector(".pannello.incoda");
     this._attrezziYt = root.querySelector(".ytattrezzi");
+    this._sceltaCassa = root.querySelector(".sceltacassa");
     this._panCerca = root.querySelector(".pannello.cerca");
     this._pastiglie = root.querySelector(".pannello.sfoglia .s-fonti");
     this._cuore = root.querySelector(".ytcuore");
@@ -469,6 +481,18 @@ export class CasaTile extends ConMusica(ConPezzi(ConFinestra(ConAnteprima(ConGra
         .addEventListener("click", () => this._apriCoda());
       this._attrezziYt.querySelector(".t-pieno")
         .addEventListener("click", () => this._schermoPieno());
+      this._attrezziYt.querySelector(".t-casse")
+        .addEventListener("click", (e) => {
+          e.stopPropagation();
+          this._apriSceltaCassa();
+        });
+    }
+    // l'elenco si chiude toccando fuori, come un menu qualunque, e con la X
+    // come tutti gli altri riquadri
+    if (this._sceltaCassa) {
+      this._sceltaCassa.addEventListener("click", (e) => e.stopPropagation());
+      this._sceltaCassa.querySelector(".p-chiudi")
+        .addEventListener("click", () => this._apriSceltaCassa(false));
     }
     if (this._panCerca) {
       this._panCerca.querySelector(".p-chiudi")
@@ -923,6 +947,11 @@ export class CasaTile extends ConMusica(ConPezzi(ConFinestra(ConAnteprima(ConGra
     // se ne accumula uno a ogni casella che passa di qui
     if (this._ascoltoVesti) { this._ascoltoVesti(); this._ascoltoVesti = null; }
     if (this._ascoltoProve) { this._ascoltoProve(); this._ascoltoProve = null; }
+    // lo stesso vale per il "tocca fuori per chiudere" dell'elenco delle casse
+    if (this._chiudiCasse) {
+      document.removeEventListener("click", this._chiudiCasse, true);
+      this._chiudiCasse = null;
+    }
     clearTimeout(this._ancoraLettore);
     this._ancoraLettore = 0;
     clearTimeout(this._riMisuro);

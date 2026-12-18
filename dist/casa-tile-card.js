@@ -537,6 +537,8 @@ const EN = {
   "Radio": "Radio",
   "Recenti": "Recent",
   "Schermo intero": "Full screen",
+  "Scegli la cassa": "Choose the speaker",
+  "Nessuna cassa trovata": "No speaker found",
   "Sereno": "Clear",
   "Sfoglia la musica": "Browse the music",
   "Successivo": "Next",
@@ -11091,7 +11093,7 @@ ha-form[acceso] { outline: 2px solid var(--primary-color, #5ec8ff);
 // -*- coding: utf-8 -*-
 // Che versione e': la scrivo in un posto solo.
 
-const VERSIONE = "2.98.3";
+const VERSIONE = "2.99.2";
 
 // -*- coding: utf-8 -*-
 // Il riquadro delle impostazioni.
@@ -16099,19 +16101,89 @@ const ConMusica = (Base) => class extends Base {
     return fuori;
   }
 
-  _chiaveMemoria() { return "casa-tile:cassa:" + this._lettori().join("|"); }
+  _chiaveMemoria() {
+    const elenco = this._lettori();
+    if (elenco.length) return "casa-tile:cassa:" + elenco.join("|");
+    // Senza elenco la chiave sarebbe "casa-tile:cassa:" per TUTTE le caselle
+    // della casa. Si usa allora la cassa di PARTENZA, quella scritta nelle
+    // impostazioni: e' ferma (`_base` non cambia quando lui ne sceglie
+    // un'altra) ed e' diversa da casella a casella.
+    const suo = (this._base && this._base.entity) || "";
+    return suo ? "casa-tile:cassa-da:" + suo : "";
+  }
 
   _ricordaScelto(eid) {
-    // SENZA ELENCO DI LETTORI NON SI SCRIVE NIENTE. La chiave sarebbe
-    // "casa-tile:cassa:" per TUTTE le caselle della casa, e chi la legge la
-    // guarda solo quando i lettori sono piu' di uno: scriverci dentro
-    // sporcava una chiave condivisa senza servire a niente.
-    if (!this._lettori().length) return;
-    try { localStorage.setItem(this._chiaveMemoria(), eid); } catch (e) { /* niente */ }
+    const chiave = this._chiaveMemoria();
+    if (!chiave) return;
+    try { localStorage.setItem(chiave, eid); } catch (e) { /* niente */ }
   }
 
   _leggiScelto() {
     try { return localStorage.getItem(this._chiaveMemoria()); } catch (e) { return null; }
+  }
+
+  // SCEGLI LA CASSA, dalla casella e non dalle impostazioni. L'elenco e' lo
+  // stesso che la casella usa gia' per il gruppo e per seguire chi suona
+  // (`_casseCandidate`): le casse vere dell'impianto, trovate da sole, anche
+  // quando in configurazione non c'e' nessun elenco scritto a mano. Prima
+  // l'unico modo di cambiare lettore era aprire le impostazioni.
+  _apriSceltaCassa(aprire) {
+    const box = this._sceltaCassa;
+    if (!box) return;
+    const apri = aprire === undefined ? box.hidden : aprire;
+    // CHIUDERE TOCCANDO FUORI. L'ascolto sta sul documento e non sulla
+    // casella: il tocco puo' finire su un'altra card, sulla plancia o fuori
+    // dal pop-up, e da li' alla casella non arriva niente. `composedPath`
+    // perche' la casella vive in uno shadow DOM e `e.target` da fuori
+    // sarebbe sempre la casella intera, mai il bottone dentro.
+    if (this._chiudiCasse) {
+      document.removeEventListener("click", this._chiudiCasse, true);
+      this._chiudiCasse = null;
+    }
+    if (!apri) { box.hidden = true; return; }
+    this._chiudiCasse = (e) => {
+      const strada = e.composedPath ? e.composedPath() : [];
+      if (strada.includes(box)) return;              // dentro all'elenco: lascia fare
+      const tasto = this._attrezziYt && this._attrezziYt.querySelector(".t-casse");
+      if (tasto && strada.includes(tasto)) return;   // e' il tasto: ci pensa lui
+      this._apriSceltaCassa(false);
+    };
+    document.addEventListener("click", this._chiudiCasse, true);
+    const lista = this._casseCandidate(this._config.entity);
+    const nomi = this._nomiCasse(lista);
+    const stati = this._hass ? this._hass.states : {};
+    const attiva = this._config.entity;
+    // le voci vanno nel CORPO: la testata col titolo e la X resta
+    const corpo = box.querySelector(".p-corpo");
+    corpo.innerHTML = "";
+    if (!lista.length) {
+      const vuoto = document.createElement("div");
+      vuoto.className = "sc-vuoto";
+      vuoto.textContent = T("Nessuna cassa trovata");
+      corpo.appendChild(vuoto);
+    }
+    lista.forEach((eid) => {
+      const st = stati[eid];
+      const b = document.createElement("button");
+      b.type = "button";
+      b.toggleAttribute("scelto", eid === attiva);
+      b.toggleAttribute("suona", !!st && st.state === "playing");
+      b.title = (st && st.attributes.friendly_name) || eid;
+      b.innerHTML = '<span class="spia"></span><span class="chi"></span>';
+      b.querySelector(".chi").textContent = nomi[eid] || eid;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        // la stessa strada del pezzo con la fila delle casse: la scelta e'
+        // sua e va ricordata, se no al primo giro `segui_attivo` la rimette
+        // su chi suona
+        this._scelto = eid;
+        this._ricordaScelto(eid);
+        box.hidden = true;
+        this._render();
+      });
+      corpo.appendChild(b);
+    });
+    box.hidden = false;
   }
 
   _disegnaLettori() {
@@ -18831,6 +18903,36 @@ svg.icona, .iconaHa, .iconaFoto { opacity: var(--icona-opaca, 1); }
 @media (hover: none) { .coda-riga .tasti { opacity: 1; } }
 
 /* --- scelta della cassa (come nella card della musica) --- */
+/* SCEGLI LA CASSA: lo stesso riquadro di "Casse del gruppo" - testata col
+   titolo e la X, stesso fondo e stesso bordo - perche' e' la stessa cosa:
+   l'elenco delle casse. Qui pero' si sceglie DOVE suona, non chi si unisce,
+   quindi le voci sono righe e non interruttori. */
+.pannello.sceltacassa .p-corpo {
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: 46vh; overflow-y: auto; scrollbar-width: thin;
+}
+.pannello.sceltacassa .p-corpo button {
+  appearance: none; border: none; cursor: pointer; font: inherit;
+  font-size: 12.5px; text-align: left; padding: 8px 10px; border-radius: 10px;
+  display: flex; align-items: center; gap: 8px;
+  background: transparent; color: var(--secondary-text-color, #8ea0b8);
+}
+.pannello.sceltacassa .p-corpo button:hover { background: rgba(255,255,255,.08); }
+.pannello.sceltacassa .p-corpo button .chi {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pannello.sceltacassa .p-corpo button .spia {
+  width: 7px; height: 7px; border-radius: 50%; background: transparent; flex: none;
+}
+.pannello.sceltacassa .p-corpo button[suona] .spia { background: var(--c);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--c) 80%, transparent); }
+.pannello.sceltacassa .p-corpo button[scelto] {
+  color: var(--primary-text-color, #eaf1fb);
+  background: color-mix(in srgb, var(--c) 26%, rgba(255,255,255,.06));
+}
+.pannello.sceltacassa .sc-vuoto { font-size: 11.5px; padding: 8px 10px;
+  color: var(--secondary-text-color, #8ea0b8); }
+
 .lettori {
   display: flex; flex-wrap: wrap; justify-content: center;
   gap: 5px 6px; margin-bottom: 9px;
@@ -19364,9 +19466,15 @@ class CasaTile extends ConMusica(ConPezzi(ConFinestra(ConAnteprima(ConGrafici(Co
     // lui sposta), la casella si dimenticava la cassa che stava suonando e
     // tornava a quella scritta - ferma, quindi senza copertina, senza barra
     // del tempo e senza sfondo, proprio mentre lui sistemava i pezzi.
-    if (!this._scelto && this._lettori().length > 1) {
+    if (!this._scelto && this._base && this._base.disposizione === "ytmusic") {
       const ricordato = this._leggiScelto();
-      if (ricordato && this._lettori().includes(ricordato)) this._scelto = ricordato;
+      // con l'elenco scritto a mano la cassa deve essere di quelle; senza
+      // elenco (si sceglie dall'icona nella casella) basta che esista ancora
+      const elenco = this._lettori();
+      const buona = elenco.length > 1
+        ? elenco.includes(ricordato)
+        : !!(ricordato && this._hass && this._hass.states[ricordato]);
+      if (ricordato && buona) this._scelto = ricordato;
     }
     // NON si rifa' da zero: il contenuto della casella e' sempre lo stesso e
     // rifarlo chiuderebbe i riquadri aperti a ogni ritocco delle impostazioni
@@ -19564,6 +19672,11 @@ class CasaTile extends ConMusica(ConPezzi(ConFinestra(ConAnteprima(ConGrafici(Co
           <button class="t-sfoglia" type="button" title="Sfoglia la musica"><ha-icon icon="mdi:folder-music"></ha-icon></button>
           <button class="t-coda" type="button" title="Mostra la coda"><ha-icon icon="mdi:playlist-music"></ha-icon></button>
           <button class="t-pieno" type="button" title="Schermo intero"><ha-icon icon="mdi:fullscreen"></ha-icon></button>
+          <button class="t-casse" type="button" title="Scegli la cassa"><ha-icon icon="mdi:speaker-multiple"></ha-icon></button>
+        </div>
+        <div class="pannello sceltacassa" hidden>
+          <div class="p-testa"><span>Scegli la cassa</span><button class="p-chiudi" type="button">&times;</button></div>
+          <div class="p-corpo"></div>
         </div>
         <button class="ytcuore" type="button" hidden title="Preferito"><ha-icon icon="mdi:heart-outline"></ha-icon></button>
         <div class="pannello incoda" hidden>
@@ -19722,6 +19835,7 @@ class CasaTile extends ConMusica(ConPezzi(ConFinestra(ConAnteprima(ConGrafici(Co
     this._codaBox = root.querySelector(".ytcoda");
     this._panCoda = root.querySelector(".pannello.incoda");
     this._attrezziYt = root.querySelector(".ytattrezzi");
+    this._sceltaCassa = root.querySelector(".sceltacassa");
     this._panCerca = root.querySelector(".pannello.cerca");
     this._pastiglie = root.querySelector(".pannello.sfoglia .s-fonti");
     this._cuore = root.querySelector(".ytcuore");
@@ -19759,6 +19873,18 @@ class CasaTile extends ConMusica(ConPezzi(ConFinestra(ConAnteprima(ConGrafici(Co
         .addEventListener("click", () => this._apriCoda());
       this._attrezziYt.querySelector(".t-pieno")
         .addEventListener("click", () => this._schermoPieno());
+      this._attrezziYt.querySelector(".t-casse")
+        .addEventListener("click", (e) => {
+          e.stopPropagation();
+          this._apriSceltaCassa();
+        });
+    }
+    // l'elenco si chiude toccando fuori, come un menu qualunque, e con la X
+    // come tutti gli altri riquadri
+    if (this._sceltaCassa) {
+      this._sceltaCassa.addEventListener("click", (e) => e.stopPropagation());
+      this._sceltaCassa.querySelector(".p-chiudi")
+        .addEventListener("click", () => this._apriSceltaCassa(false));
     }
     if (this._panCerca) {
       this._panCerca.querySelector(".p-chiudi")
@@ -20213,6 +20339,11 @@ class CasaTile extends ConMusica(ConPezzi(ConFinestra(ConAnteprima(ConGrafici(Co
     // se ne accumula uno a ogni casella che passa di qui
     if (this._ascoltoVesti) { this._ascoltoVesti(); this._ascoltoVesti = null; }
     if (this._ascoltoProve) { this._ascoltoProve(); this._ascoltoProve = null; }
+    // lo stesso vale per il "tocca fuori per chiudere" dell'elenco delle casse
+    if (this._chiudiCasse) {
+      document.removeEventListener("click", this._chiudiCasse, true);
+      this._chiudiCasse = null;
+    }
     clearTimeout(this._ancoraLettore);
     this._ancoraLettore = 0;
     clearTimeout(this._riMisuro);

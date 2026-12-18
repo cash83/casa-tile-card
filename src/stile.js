@@ -1537,6 +1537,36 @@ svg.icona, .iconaHa, .iconaFoto { opacity: var(--icona-opaca, 1); }
 @media (hover: none) { .coda-riga .tasti { opacity: 1; } }
 
 /* --- scelta della cassa (come nella card della musica) --- */
+/* SCEGLI LA CASSA: lo stesso riquadro di "Casse del gruppo" - testata col
+   titolo e la X, stesso fondo e stesso bordo - perche' e' la stessa cosa:
+   l'elenco delle casse. Qui pero' si sceglie DOVE suona, non chi si unisce,
+   quindi le voci sono righe e non interruttori. */
+.pannello.sceltacassa .p-corpo {
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: 46vh; overflow-y: auto; scrollbar-width: thin;
+}
+.pannello.sceltacassa .p-corpo button {
+  appearance: none; border: none; cursor: pointer; font: inherit;
+  font-size: 12.5px; text-align: left; padding: 8px 10px; border-radius: 10px;
+  display: flex; align-items: center; gap: 8px;
+  background: transparent; color: var(--secondary-text-color, #8ea0b8);
+}
+.pannello.sceltacassa .p-corpo button:hover { background: rgba(255,255,255,.08); }
+.pannello.sceltacassa .p-corpo button .chi {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pannello.sceltacassa .p-corpo button .spia {
+  width: 7px; height: 7px; border-radius: 50%; background: transparent; flex: none;
+}
+.pannello.sceltacassa .p-corpo button[suona] .spia { background: var(--c);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--c) 80%, transparent); }
+.pannello.sceltacassa .p-corpo button[scelto] {
+  color: var(--primary-text-color, #eaf1fb);
+  background: color-mix(in srgb, var(--c) 26%, rgba(255,255,255,.06));
+}
+.pannello.sceltacassa .sc-vuoto { font-size: 11.5px; padding: 8px 10px;
+  color: var(--secondary-text-color, #8ea0b8); }
+
 .lettori {
   display: flex; flex-wrap: wrap; justify-content: center;
   gap: 5px 6px; margin-bottom: 9px;

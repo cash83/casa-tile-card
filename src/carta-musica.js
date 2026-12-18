@@ -1487,19 +1487,89 @@ export const ConMusica = (Base) => class extends Base {
     return fuori;
   }
 
-  _chiaveMemoria() { return "casa-tile:cassa:" + this._lettori().join("|"); }
+  _chiaveMemoria() {
+    const elenco = this._lettori();
+    if (elenco.length) return "casa-tile:cassa:" + elenco.join("|");
+    // Senza elenco la chiave sarebbe "casa-tile:cassa:" per TUTTE le caselle
+    // della casa. Si usa allora la cassa di PARTENZA, quella scritta nelle
+    // impostazioni: e' ferma (`_base` non cambia quando lui ne sceglie
+    // un'altra) ed e' diversa da casella a casella.
+    const suo = (this._base && this._base.entity) || "";
+    return suo ? "casa-tile:cassa-da:" + suo : "";
+  }
 
   _ricordaScelto(eid) {
-    // SENZA ELENCO DI LETTORI NON SI SCRIVE NIENTE. La chiave sarebbe
-    // "casa-tile:cassa:" per TUTTE le caselle della casa, e chi la legge la
-    // guarda solo quando i lettori sono piu' di uno: scriverci dentro
-    // sporcava una chiave condivisa senza servire a niente.
-    if (!this._lettori().length) return;
-    try { localStorage.setItem(this._chiaveMemoria(), eid); } catch (e) { /* niente */ }
+    const chiave = this._chiaveMemoria();
+    if (!chiave) return;
+    try { localStorage.setItem(chiave, eid); } catch (e) { /* niente */ }
   }
 
   _leggiScelto() {
     try { return localStorage.getItem(this._chiaveMemoria()); } catch (e) { return null; }
+  }
+
+  // SCEGLI LA CASSA, dalla casella e non dalle impostazioni. L'elenco e' lo
+  // stesso che la casella usa gia' per il gruppo e per seguire chi suona
+  // (`_casseCandidate`): le casse vere dell'impianto, trovate da sole, anche
+  // quando in configurazione non c'e' nessun elenco scritto a mano. Prima
+  // l'unico modo di cambiare lettore era aprire le impostazioni.
+  _apriSceltaCassa(aprire) {
+    const box = this._sceltaCassa;
+    if (!box) return;
+    const apri = aprire === undefined ? box.hidden : aprire;
+    // CHIUDERE TOCCANDO FUORI. L'ascolto sta sul documento e non sulla
+    // casella: il tocco puo' finire su un'altra card, sulla plancia o fuori
+    // dal pop-up, e da li' alla casella non arriva niente. `composedPath`
+    // perche' la casella vive in uno shadow DOM e `e.target` da fuori
+    // sarebbe sempre la casella intera, mai il bottone dentro.
+    if (this._chiudiCasse) {
+      document.removeEventListener("click", this._chiudiCasse, true);
+      this._chiudiCasse = null;
+    }
+    if (!apri) { box.hidden = true; return; }
+    this._chiudiCasse = (e) => {
+      const strada = e.composedPath ? e.composedPath() : [];
+      if (strada.includes(box)) return;              // dentro all'elenco: lascia fare
+      const tasto = this._attrezziYt && this._attrezziYt.querySelector(".t-casse");
+      if (tasto && strada.includes(tasto)) return;   // e' il tasto: ci pensa lui
+      this._apriSceltaCassa(false);
+    };
+    document.addEventListener("click", this._chiudiCasse, true);
+    const lista = this._casseCandidate(this._config.entity);
+    const nomi = this._nomiCasse(lista);
+    const stati = this._hass ? this._hass.states : {};
+    const attiva = this._config.entity;
+    // le voci vanno nel CORPO: la testata col titolo e la X resta
+    const corpo = box.querySelector(".p-corpo");
+    corpo.innerHTML = "";
+    if (!lista.length) {
+      const vuoto = document.createElement("div");
+      vuoto.className = "sc-vuoto";
+      vuoto.textContent = T("Nessuna cassa trovata");
+      corpo.appendChild(vuoto);
+    }
+    lista.forEach((eid) => {
+      const st = stati[eid];
+      const b = document.createElement("button");
+      b.type = "button";
+      b.toggleAttribute("scelto", eid === attiva);
+      b.toggleAttribute("suona", !!st && st.state === "playing");
+      b.title = (st && st.attributes.friendly_name) || eid;
+      b.innerHTML = '<span class="spia"></span><span class="chi"></span>';
+      b.querySelector(".chi").textContent = nomi[eid] || eid;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        // la stessa strada del pezzo con la fila delle casse: la scelta e'
+        // sua e va ricordata, se no al primo giro `segui_attivo` la rimette
+        // su chi suona
+        this._scelto = eid;
+        this._ricordaScelto(eid);
+        box.hidden = true;
+        this._render();
+      });
+      corpo.appendChild(b);
+    });
+    box.hidden = false;
   }
 
   _disegnaLettori() {
